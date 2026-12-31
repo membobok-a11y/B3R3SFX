@@ -120,6 +120,11 @@ table{min-width:0!important}
 .dbar{height:8px;background:#0d2027;border-radius:9px;overflow:hidden}.dbar i{display:block;height:100%}.dbar i.ok{background:#39d98a}.dbar i.no{background:#ff647c}
 .twoCol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}@media(max-width:700px){.twoCol{grid-template-columns:minmax(0,1fr)}}
 #coachOut{white-space:pre-wrap;font-size:13px;line-height:1.6;margin-top:12px;color:#d9e8ea}
+
+.capitalBox{margin-bottom:12px}
+.capRow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.capRow input{flex:1 1 160px;min-width:0;background:#07161b;color:#e8f3f5;border:1px solid #24434b;border-radius:10px;padding:11px 12px;font-size:16px}
+.capCards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important;margin-bottom:12px}
 </style>
 </head>
 <body>
@@ -146,6 +151,12 @@ table{min-width:0!important}
 
 <section class="page active" id="page-dashboard">
 <div class="pageTitle"><div><h2>Dashboard</h2><p class="muted">Ringkasan performa trading kamu.</p></div><span class="period">LAST 30 DAYS</span></div>
+<div class="box capitalBox"><h2>Modal Awal</h2><div class="capRow"><input id="capitalInput" type="number" step="any" min="0" inputmode="decimal" placeholder="Isi modal, contoh 1000"><button type="button" class="primary" id="capitalSave">Simpan Modal</button></div><div id="capitalNote" class="muted">Isi modal awalmu untuk melihat saldo dan persentase profit.</div></div>
+<div class="cards capCards">
+ <div class="card"><div class="muted">Modal Awal</div><div id="capStart" class="num">$0.00</div></div>
+ <div class="card"><div class="muted">Saldo Saat Ini</div><div id="capNow" class="num">$0.00</div></div>
+ <div class="card"><div class="muted">Return</div><div id="capRet" class="num">0.00%</div></div>
+</div>
 <div class="cards">
  <div class="card"><div class="muted">Net Profit</div><div id="net" class="num">$0.00</div></div>
  <div class="card"><div class="muted">Win Rate</div><div id="winrate" class="num">0%</div></div>
@@ -334,10 +345,12 @@ function saveTrade(){
   };
   t.time=$("time").value;t.plan=$("plan").value;if(curShot)t.shot=curShot;
   trades.unshift(t);
-  if(!persist()&&t.shot){delete t.shot;if(persist())setTimeout(()=>{$("status").textContent="⚠ Memori browser penuh: trade disimpan TANPA screenshot."},0)}
+  let saved=persist(),noShot=false;
+  if(!saved&&t.shot){delete t.shot;saved=persist();noShot=saved}
   render();
-  $("status").textContent="✓ Trade tersimpan: "+t.pair+" "+t.side+" | "+money(t.pnl);
-  $("status").className="notice green";
+  if(!saved){$("status").textContent="⚠ TRADE TIDAK TERSIMPAN: browser memblokir penyimpanan (biasanya karena Mode Private). Buka di tab biasa lalu coba lagi.";$("status").className="notice red";return}
+  $("status").textContent=(noShot?"⚠ Memori penuh: trade disimpan TANPA screenshot. ":"✓ Trade tersimpan: ")+t.pair+" "+t.side+" | "+money(t.pnl);
+  $("status").className=noShot?"notice red":"notice green";
   clearForm(false);
 }
 
@@ -355,6 +368,34 @@ function deleteTrade(id){
   render();
 }
 window.deleteTrade=deleteTrade; window.saveTrade=saveTrade; window.clearForm=clearForm;
+
+
+/* ===== Modal awal ===== */
+let capital=0;
+try{capital=Number(localStorage.getItem("forexJournalCapital"))||0}catch(e){capital=0}
+function updateCapital(){
+  const net=trades.reduce((a,t)=>a+Number(t.pnl||0),0);
+  const inp=$("capitalInput");
+  if(inp&&!inp.dataset.init){inp.value=capital||"";inp.dataset.init="1"}
+  $("capStart").textContent=money(capital);
+  const bal=capital+net;
+  $("capNow").textContent=money(bal);
+  $("capNow").className="num "+(capital&&net>0?"green":capital&&net<0?"red":"");
+  const ret=capital?net/capital*100:0;
+  $("capRet").textContent=(ret>0?"+":"")+ret.toFixed(2)+"%";
+  $("capRet").className="num "+(ret>0?"green":ret<0?"red":"");
+  $("capitalNote").textContent=capital?("Modal "+money(capital)+" · profit/loss "+money(net)+" · saldo "+money(bal)):"Isi modal awalmu untuk melihat saldo dan persentase profit.";
+}
+function saveCapital(){
+  const v=Number($("capitalInput").value);
+  if(!(v>=0)||$("capitalInput").value===""){$("capitalNote").textContent="⚠ Isi angka modal yang valid.";return}
+  capital=v;
+  let ok=true;try{localStorage.setItem("forexJournalCapital",String(v))}catch(e){ok=false}
+  updateCapital();
+  if(!ok)$("capitalNote").textContent="⚠ Modal TIDAK tersimpan: penyimpanan browser diblokir (Mode Private?).";
+}
+$("capitalSave").addEventListener("click",saveCapital);
+$("capitalInput").addEventListener("keydown",e=>{if(e.key==="Enter")saveCapital()});
 
 function render(){
   const q=(($("q")||{}).value||"").toLowerCase(), rf=($("rf")||{}).value||"";
@@ -379,6 +420,7 @@ function render(){
     :"Belum ada data.";
   const winsCount=trades.filter(t=>t.result==="win").length, lossCount=trades.filter(t=>t.result==="loss").length;
   $("dashboardStats").innerHTML=`<div class="dashStat"><span class="muted">Win / Loss / BE</span><b>${winsCount}W · ${lossCount}L · ${trades.filter(t=>t.result==="be").length}BE</b></div><div class="dashStat"><span class="muted">Total Pips</span><b>${trades.reduce((a,t)=>a+Number(t.pips||0),0).toFixed(1)}</b></div><div class="dashStat"><span class="muted">Net P/L</span><b class="${net>=0?"green":"red"}">${money(net)}</b></div>`;
+  updateCapital();
   draw();
   renderSetupEvaluation();
 }
@@ -688,6 +730,22 @@ $("coachBtn").onclick=async()=>{
   catch(e){out.textContent=(e&&e.text)||"";if(!e||e.code!=="cancelled")out.textContent+=(out.textContent?"\n\n":"")+"Gagal memuat analisis AI ("+((e&&e.code)||"error")+"). Coba lagi nanti."}
   btn.disabled=false;
 };
+
+/* Cek penyimpanan browser saat dibuka */
+(function(){
+  let ok=true;
+  try{localStorage.setItem("_t","1");if(localStorage.getItem("_t")!=="1")ok=false;localStorage.removeItem("_t")}catch(e){ok=false}
+  if(location.protocol==="file:"){window._fileMode=true}
+  function warn(msg){
+    const d=document.createElement("div");d.className="notice red";d.style.cssText="margin:10px;position:relative;z-index:50";d.textContent=msg;
+    const w=document.querySelector(".wrap")||document.body;w.insertBefore(d,w.firstChild);
+  }
+  if(!ok) warn("⚠ Penyimpanan browser DIBLOKIR (kemungkinan Mode Private). Data jurnal akan hilang saat halaman ditutup. Buka link ini di tab Safari biasa.");
+  else{
+    try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+    if(window._fileMode) warn("ℹ File dibuka langsung dari penyimpanan. Di iPhone/iPad data bisa tidak tersimpan. Disarankan buka lewat link GitHub dan Export CSV sebagai cadangan.");
+  }
+})();
 </script>
 </body>
 </html>
